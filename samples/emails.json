@@ -1,0 +1,103 @@
+{
+  "schemaVersion": "1.0",
+  "utility": "emails",
+  "exportedAt": "2026-12-03T06:44:19.1809183Z",
+  "timeZone": {
+    "id": "America/Los_Angeles",
+    "offsetAtExport": "-08:00"
+  },
+  "source": {
+    "type": "MailFolder",
+    "requestedPath": "Inbox",
+    "folderPath": "\\\\Demo Mailbox\\Inbox",
+    "folderEntryId": "AABB0401",
+    "storeId": "AABB0001",
+    "bodyExcerptIncluded": false
+  },
+  "dateBounds": {
+    "startDate": "2026-12-01",
+    "endDate": "2026-12-02",
+    "endExclusiveLocal": "2026-12-03T00:00:00"
+  },
+  "records": [
+    {
+      "entryId": "AABB1001",
+      "storeId": "AABB0001",
+      "folderPath": "\\\\Demo Mailbox\\Inbox",
+      "subject": "Plan de plantation – révision",
+      "senderName": "Maëlle O’Neill",
+      "senderAddress": "maelle@example.test",
+      "recipients": [
+        {
+          "type": "To",
+          "name": "Hana 李",
+          "address": "hana@example.test"
+        },
+        {
+          "type": "Cc",
+          "name": "Saúl",
+          "address": "saul@example.test"
+        }
+      ],
+      "receivedAt": "2026-12-01T00:00:00.0000000-08:00",
+      "conversationId": "AABB9001",
+      "unread": true,
+      "flagStatus": "Marked",
+      "categories": "Coordination, Révision",
+      "attachmentCount": 1
+    },
+    {
+      "entryId": "AABB1002",
+      "storeId": "AABB0001",
+      "folderPath": "\\\\Demo Mailbox\\Inbox",
+      "subject": "=1+1",
+      "senderName": "Maëlle O’Neill",
+      "senderAddress": "maelle@example.test",
+      "recipients": [
+        {
+          "type": "To",
+          "name": "Hana 李",
+          "address": "hana@example.test"
+        },
+        {
+          "type": "Cc",
+          "name": "Saúl",
+          "address": "saul@example.test"
+        }
+      ],
+      "receivedAt": "2026-12-01T10:30:00.0000000-08:00",
+      "conversationId": "AABB9001",
+      "unread": false,
+      "flagStatus": "Complete",
+      "categories": "Coordination, Révision",
+      "attachmentCount": 1
+    },
+    {
+      "entryId": "AABB1003",
+      "storeId": "AABB0001",
+      "folderPath": "\\\\Demo Mailbox\\Inbox",
+      "subject": "Site visit – 東京",
+      "senderName": "Maëlle O’Neill",
+      "senderAddress": "maelle@example.test",
+      "recipients": [
+        {
+          "type": "To",
+          "name": "Hana 李",
+          "address": "hana@example.test"
+        },
+        {
+          "type": "Cc",
+          "name": "Saúl",
+          "address": "saul@example.test"
+        }
+      ],
+      "receivedAt": "2026-12-02T23:59:59.0000000-08:00",
+      "conversationId": "AABB9001",
+      "unread": false,
+      "flagStatus": "None",
+      "categories": "Coordination, Révision",
+      "attachmentCount": 1
+    }
+  ],
+  "errors": []
+}

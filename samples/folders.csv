@@ -1,0 +1,6 @@
+﻿"storeName","storeId","folderName","folderPath","entryId","parentId","itemCount"
+"Demo Mailbox","AABB0001","Demo Mailbox","\\Demo Mailbox","AABB0400",,"0"
+"Demo Mailbox","AABB0001","Inbox","\\Demo Mailbox\Inbox","AABB0401","AABB0400","6"
+"Demo Mailbox","AABB0001","Projects","\\Demo Mailbox\Inbox\Projects","AABB0402","AABB0401","1"
+"Demo Mailbox","AABB0001","Coordination","\\Demo Mailbox\Inbox\Projects\Coordination","AABB0403","AABB0402","0"
+"Demo Mailbox","AABB0001","Archives – Études","\\Demo Mailbox\Archives – Études","AABB0404","AABB0400","0"

@@ -1,0 +1,69 @@
+{
+  "schemaVersion": "1.0",
+  "utility": "folders",
+  "exportedAt": "2026-12-03T06:44:19.3896834Z",
+  "timeZone": {
+    "id": "America/Los_Angeles",
+    "offsetAtExport": "-08:00"
+  },
+  "source": {
+    "type": "ProfileStores",
+    "folderType": "Mail",
+    "storeCount": 1
+  },
+  "dateBounds": null,
+  "records": [
+    {
+      "storeName": "Demo Mailbox",
+      "storeId": "AABB0001",
+      "folderName": "Demo Mailbox",
+      "folderPath": "\\\\Demo Mailbox",
+      "entryId": "AABB0400",
+      "parentId": null,
+      "itemCount": 0
+    },
+    {
+      "storeName": "Demo Mailbox",
+      "storeId": "AABB0001",
+      "folderName": "Inbox",
+      "folderPath": "\\\\Demo Mailbox\\Inbox",
+      "entryId": "AABB0401",
+      "parentId": "AABB0400",
+      "itemCount": 6
+    },
+    {
+      "storeName": "Demo Mailbox",
+      "storeId": "AABB0001",
+      "folderName": "Projects",
+      "folderPath": "\\\\Demo Mailbox\\Inbox\\Projects",
+      "entryId": "AABB0402",
+      "parentId": "AABB0401",
+      "itemCount": 1
+    },
+    {
+      "storeName": "Demo Mailbox",
+      "storeId": "AABB0001",
+      "folderName": "Coordination",
+      "folderPath": "\\\\Demo Mailbox\\Inbox\\Projects\\Coordination",
+      "entryId": "AABB0403",
+      "parentId": "AABB0402",
+      "itemCount": 0
+    },
+    {
+      "storeName": "Demo Mailbox",
+      "storeId": "AABB0001",
+      "folderName": "Archives – Études",
+      "folderPath": "\\\\Demo Mailbox\\Archives – Études",
+      "entryId": "AABB0404",
+      "parentId": "AABB0400",
+      "itemCount": 0
+    }
+  ],
+  "errors": [
+    {
+      "source": "\\\\Demo Mailbox / child #2",
+      "operation": "Open subfolder",
+      "message": "Exception calling \"Item\" with \"1\" argument(s): \"Access denied (synthetic branch)\""
+    }
+  ]
+}
