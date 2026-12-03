@@ -2,7 +2,7 @@
 #requires -Version 5.1
 $ErrorActionPreference = 'Stop'
 
-function Get-OutlookSession {
+function Get-DefaultOutlookStore {
     if ($env:OS -ne 'Windows_NT') {
         throw 'Run this script in Windows PowerShell with Classic Outlook installed.'
     }
@@ -11,14 +11,34 @@ function Get-OutlookSession {
     try {
         $application = New-Object -ComObject Outlook.Application
         $session = $application.GetNamespace('MAPI')
-        $storeCount = $session.Stores.Count
-        if ($storeCount -eq 0) { throw 'The Outlook profile has no open stores.' }
-        Write-Host "Outlook profile ready with $storeCount store(s)."
-        return $session
+        $store = $session.DefaultStore
+        if ($null -eq $store) { throw 'The Outlook profile has no default store.' }
+        # Only a primary Exchange mailbox or a non-Exchange default store is eligible.
+        if ($store.ExchangeStoreType -notin @(0, 3)) {
+            throw 'The default store is not a personal mailbox store.'
+        }
+        Write-Host "Using default Outlook store $($store.DisplayName)."
+        return $store
     }
     catch {
-        throw "Could not open the Classic Outlook profile. Open Classic Outlook, sign in, and try again. $($_.Exception.Message)"
+        throw "Could not open the default Classic Outlook mailbox store. Check the active Outlook profile. $($_.Exception.Message)"
     }
+}
+
+function Test-OutlookFolderVisible($Folder) {
+    try {
+        $hidden = $Folder.PropertyAccessor.GetProperty('http://schemas.microsoft.com/mapi/proptag/0x10F4000B')
+    }
+    catch {
+        # Some providers omit PR_ATTR_HIDDEN for visible folders.
+        for ($cause = $_.Exception; $null -ne $cause; $cause = $cause.InnerException) {
+            if ($cause.HResult -eq -2147221233) { return $true } # MAPI_E_NOT_FOUND
+        }
+        throw
+    }
+
+    if ($hidden -isnot [bool]) { throw 'Outlook did not return a folder visibility flag.' }
+    return -not $hidden
 }
 
 function Read-OutputDirectory {
@@ -174,6 +194,15 @@ function Format-UtcAsLocalTimestamp([datetime]$Date) {
 function Visit-OutlookFolder {
     param($Folder, $Store, $ParentId, [string]$Context, $Errors, [scriptblock]$Visit, [ref]$FoldersVisited)
 
+    try {
+        if ($Folder.StoreID -ne $Store.id -or -not (Test-OutlookFolderVisible $Folder)) { return }
+    }
+    catch {
+        Add-ExportError $Errors $Context 'Check folder scope and visibility' $_.Exception.Message
+        return
+    }
+
+    try { $Context = [string]$Folder.FolderPath } catch { }
     $FoldersVisited.Value++
     if (($FoldersVisited.Value % 100) -eq 0) {
         Write-Host "Inspecting folder $($FoldersVisited.Value) in $($Store.name)..."
@@ -200,7 +229,6 @@ function Visit-OutlookFolder {
         $childContext = "$Context / child #$index"
         try {
             $child = $children.Item($index)
-            try { $childContext = [string]$child.FolderPath } catch { }
         }
         catch {
             Add-ExportError $Errors $childContext 'Open subfolder' $_.Exception.Message
@@ -210,133 +238,24 @@ function Visit-OutlookFolder {
     }
 }
 
-function Visit-OutlookStores {
-    param($Session, $Errors, [scriptblock]$Visit)
+function Visit-DefaultOutlookStore {
+    param($OutlookStore, $Errors, [scriptblock]$Visit)
 
-    $stores = $Session.Stores
-    $storeCount = $stores.Count
-    for ($index = 1; $index -le $storeCount; $index++) {
-        $context = "Store #$index"
-        try {
-            $outlookStore = $stores.Item($index)
-            $context = [string]$outlookStore.DisplayName
-            Write-Host "Scanning store $index of $storeCount - $context..."
-            $store = [pscustomobject]@{ name = $context; id = [string]$outlookStore.StoreID }
-            $root = $outlookStore.GetRootFolder()
-        }
-        catch {
-            Add-ExportError $Errors $context 'Open store root' $_.Exception.Message
-            continue
-        }
-
-        $foldersVisited = 0
-        $rootPath = $context
-        try { $rootPath = [string]$root.FolderPath } catch { }
-        Visit-OutlookFolder $root $store $null $rootPath $Errors $Visit ([ref]$foldersVisited)
-        Write-Host "Finished $context. Inspected $foldersVisited folder(s)."
-    }
-}
-
-function Add-CalendarFolder {
-    param($Folder, [string]$Context, $Catalog, $ById, $Errors, [bool]$IsDefault = $false)
-
+    $context = 'Default Outlook store'
     try {
-        $storeId = [string]$Folder.StoreID
-        $folderId = [string]$Folder.EntryID
-        if (-not $storeId -or -not $folderId) { throw 'Outlook did not supply the store and folder IDs.' }
-        $key = "$storeId|$folderId"
-        if (-not $ById.ContainsKey($key)) {
-            $calendar = [pscustomobject]@{
-                name = [string]$Folder.Name
-                path = [string]$Folder.FolderPath
-                entryId = $folderId
-                storeId = $storeId
-                isDefault = $IsDefault
-                colleagueAddress = $null
-                recipient = $null
-                folder = $Folder
-            }
-            $Catalog.Add($calendar)
-            $ById[$key] = $calendar
-        }
-        return $ById[$key]
-    }
-    catch { Add-ExportError $Errors $Context 'Read calendar folder identity' $_.Exception.Message }
-}
-
-function Find-NavigationCalendars($Session, $Catalog, $ById, $Errors) {
-    try {
-        $explorer = $Session.Application.ActiveExplorer()
-        if ($null -eq $explorer) { throw 'Open the main Outlook window to include calendars from its navigation pane.' }
-        $modules = $explorer.NavigationPane.Modules
-        $groups = $modules.GetNavigationModule(1).NavigationGroups # olModuleCalendar
-        $groupCount = $groups.Count
+        $context = [string]$OutlookStore.DisplayName
+        $store = [pscustomobject]@{ name = $context; id = [string]$OutlookStore.StoreID }
+        Write-Host "Scanning visible folders in $context..."
+        $root = $OutlookStore.GetRootFolder()
     }
     catch {
-        Add-ExportError $Errors 'Calendar navigation pane' 'List calendar groups' $_.Exception.Message
-        return
-    }
-    for ($groupIndex = 1; $groupIndex -le $groupCount; $groupIndex++) {
-        $context = "Calendar group #$groupIndex"
-        try {
-            $group = $groups.Item($groupIndex)
-            $context = [string]$group.Name
-            $folders = $group.NavigationFolders
-            $folderCount = $folders.Count
-        }
-        catch {
-            Add-ExportError $Errors $context 'List navigation folders' $_.Exception.Message
-            continue
-        }
-        for ($index = 1; $index -le $folderCount; $index++) {
-            try {
-                $folder = $folders.Item($index).Folder
-                if ($null -eq $folder) { throw 'Outlook did not expose a calendar folder for this navigation entry.' }
-                if ($folder.DefaultItemType -eq 1) {
-                    $null = Add-CalendarFolder $folder $context $Catalog $ById $Errors
-                }
-            }
-            catch { Add-ExportError $Errors "$context / calendar #$index" 'Open navigation calendar' $_.Exception.Message }
-        }
-    }
-}
-
-function Add-ColleagueCalendar {
-    param($Session, [string]$Address, $Catalog, $ById, $Errors)
-
-    $calendar = [pscustomobject]@{
-        name = $Address
-        path = $null
-        entryId = $null
-        storeId = $null
-        isDefault = $false
-        colleagueAddress = $Address
-        recipient = $null
-        folder = $null
-    }
-    try {
-        $recipient = $Session.CreateRecipient($Address)
-        if (-not $recipient.Resolve()) { throw 'Outlook could not resolve this address.' }
-        $calendar.recipient = $recipient
-    }
-    catch {
-        Add-ExportError $Errors $Address 'Resolve colleague' $_.Exception.Message
-        $Catalog.Add($calendar)
+        Add-ExportError $Errors $context 'Open store root' $_.Exception.Message
         return
     }
 
-    try {
-        $folder = $Session.GetSharedDefaultFolder($recipient, 9) # olFolderCalendar
-        if ($null -eq $folder) { throw 'Outlook returned no shared calendar folder.' }
-        $shared = Add-CalendarFolder $folder $Address $Catalog $ById $Errors
-        if ($null -ne $shared) {
-            $shared.recipient = $recipient
-            $shared.colleagueAddress = $Address
-            return
-        }
-    }
-    catch { Add-ExportError $Errors $Address 'Open shared calendar' $_.Exception.Message }
-    $Catalog.Add($calendar)
+    $foldersVisited = 0
+    Visit-OutlookFolder $root $store $null $context $Errors $Visit ([ref]$foldersVisited)
+    Write-Host "Finished $context. Inspected $foldersVisited visible folder(s)."
 }
 
 function Read-CalendarSelection($Catalog) {
@@ -348,12 +267,7 @@ function Read-CalendarSelection($Catalog) {
     for ($index = 0; $index -lt $Catalog.Count; $index++) {
         $calendar = $Catalog[$index]
         $label = $calendar.path
-        if (-not $label) {
-            $label = "$($calendar.name) (free/busy lookup)"
-            if ($null -eq $calendar.recipient) { $label = "$($calendar.name) (unavailable)" }
-        }
-        elseif ($calendar.isDefault) { $label += ' (default)' }
-        if ($calendar.path -and $calendar.colleagueAddress) { $label += " ($($calendar.colleagueAddress))" }
+        if ($calendar.isDefault) { $label += ' (default)' }
         Write-Host ("  {0}. {1}" -f ($index + 1), $label)
     }
 
@@ -379,7 +293,7 @@ function Read-CalendarSelection($Catalog) {
 }
 
 function Add-CalendarRecord {
-    param($Records, $Calendar, [string]$Mode, [string]$Start, [string]$End, $AllDay, [string]$Status,
+    param($Records, $Calendar, [string]$Start, [string]$End, $AllDay, [string]$Status,
         [bool]$IncludeDetails, $Subject, $Location)
 
     $record = [ordered]@{
@@ -387,8 +301,8 @@ function Add-CalendarRecord {
         calendarPath = $Calendar.path
         calendarEntryId = $Calendar.entryId
         storeId = $Calendar.storeId
-        colleagueAddress = $Calendar.colleagueAddress
-        sourceType = $Mode
+        colleagueAddress = $null
+        sourceType = 'Appointments'
         start = $Start
         end = $End
         allDay = $AllDay
@@ -458,112 +372,43 @@ function Read-AppointmentRecords {
             try { $location = $item.Location }
             catch { Add-ExportError $Errors $context 'Read location' $_.Exception.Message }
         }
-        Add-CalendarRecord $Records $Calendar 'Appointments' $startAt $endAt $allDay $status $IncludeDetails $subject $location
+        Add-CalendarRecord $Records $Calendar $startAt $endAt $allDay $status $IncludeDetails $subject $location
     }
 }
 
-function Test-RegularLocalDay([datetime]$Day) {
-    $zone = [TimeZoneInfo]::Local
-    $next = $Day.AddDays(1)
-    return -not ($zone.IsInvalidTime($Day) -or $zone.IsInvalidTime($next) -or
-        $zone.IsAmbiguousTime($Day) -or $zone.IsAmbiguousTime($next) -or
-        $zone.GetUtcOffset($Day) -ne $zone.GetUtcOffset($next))
-}
-
-function Read-FreeBusyRecords {
-    param($Calendar, $Range, [bool]$IncludeDetails, $Records, $Errors)
-
-    $known = $false
-    $start = $Range.Start
-    while ($start -lt $Range.EndExclusive) {
-        if (-not (Test-RegularLocalDay $start)) {
-            $next = $start.AddDays(1)
-            Add-ExportError $Errors $Calendar.colleagueAddress 'Align free/busy slots' "Local clock change on $($start.ToString('yyyy-MM-dd', [cultureinfo]::InvariantCulture))."
-            Add-CalendarRecord $Records $Calendar 'FreeBusy' (Format-LocalTimestamp $start) (Format-LocalTimestamp $next) $null 'Unknown' $IncludeDetails $null $null
-            $start = $next
-            continue
-        }
-
-        # Outlook returns up to one month. Request at most 28 days per response and stop at a clock change.
-        $end = $start.AddDays(1)
-        while ($end -lt $Range.EndExclusive -and ($end - $start).Days -lt 28 -and (Test-RegularLocalDay $end)) {
-            $end = $end.AddDays(1)
-        }
-
-        $date = $start.ToString('yyyy-MM-dd', [cultureinfo]::InvariantCulture)
-        $lastDay = $end.AddDays(-1).ToString('yyyy-MM-dd', [cultureinfo]::InvariantCulture)
-        Write-Host "Requesting free/busy for $date through $lastDay..."
-        $response = ''
-        $lookupFailed = $false
-        try { $response = [string]$Calendar.recipient.FreeBusy($start, 30, $true) }
-        catch {
-            $lookupFailed = $true
-            Add-ExportError $Errors $Calendar.colleagueAddress 'Retrieve free/busy' $_.Exception.Message
-        }
-        $unknown = $false
-        $slotCount = [int](($end - $start).TotalMinutes / 30)
-        $previous = $null
-        $runStart = $start
-        for ($index = 0; $index -le $slotCount; $index++) {
-            $status = $null
-            if ($index -lt $slotCount) {
-                $status = 'Unknown'
-                if ($index -lt $response.Length) {
-                    $code = [string]$response[$index]
-                    if ($busyNames.ContainsKey($code)) { $status = $busyNames[$code] }
-                }
-                if ($status -eq 'Unknown') { $unknown = $true }
-                else { $known = $true }
-            }
-            if ($status -eq $previous) { continue }
-
-            $boundary = $start.AddMinutes(30 * $index)
-            if ($null -ne $previous) {
-                Add-CalendarRecord $Records $Calendar 'FreeBusy' (Format-LocalTimestamp $runStart) (Format-LocalTimestamp $boundary) $null $previous $IncludeDetails $null $null
-            }
-            $runStart = $boundary
-            $previous = $status
-        }
-        if ($unknown -and -not $lookupFailed) {
-            Add-ExportError $Errors $Calendar.colleagueAddress 'Decode free/busy' "Missing or unrecognized slots in the response starting $date."
-        }
-        $start = $end
-    }
-    return $known
-}
-
-$session = Get-OutlookSession
+$store = Get-DefaultOutlookStore
 $errors = [Collections.Generic.List[object]]::new()
 $records = [Collections.Generic.List[object]]::new()
 $catalog = [Collections.Generic.List[object]]::new()
-$calendarById = @{}
 $busyNames = @{ '0' = 'Free'; '1' = 'Tentative'; '2' = 'Busy'; '3' = 'OutOfOffice'; '4' = 'WorkingElsewhere' }
 
-Write-Host 'Looking for calendars in the signed-in Outlook profile...'
+$defaultCalendarId = $null
 try {
-    $primary = $session.DefaultStore.GetDefaultFolder(9)
-    if ($null -eq $primary) { throw 'The default store has no accessible calendar.' }
-    $null = Add-CalendarFolder $primary 'Default calendar' $catalog $calendarById $errors $true
+    $primary = $store.GetDefaultFolder(9) # olFolderCalendar
+    if ($null -ne $primary) { $defaultCalendarId = [string]$primary.EntryID }
 }
-catch { Add-ExportError $errors 'Default calendar' 'Open calendar folder' $_.Exception.Message }
+catch { Add-ExportError $errors 'Default calendar' 'Identify default calendar' $_.Exception.Message }
 
-Visit-OutlookStores $session $errors {
+Write-Host 'Looking for visible calendars in the default Outlook store...'
+Visit-DefaultOutlookStore $store $errors {
     param($Folder, $Store, $FolderId, $ParentId, $Context)
     try {
-        if ($Folder.DefaultItemType -eq 1) {
-            $null = Add-CalendarFolder $Folder $Context $catalog $calendarById $errors
+        if ($Folder.DefaultItemType -ne 1) { return } # olAppointmentItem
+        if (-not $FolderId) { return }
+        $calendar = [pscustomobject]@{
+            name = [string]$Folder.Name
+            path = [string]$Folder.FolderPath
+            entryId = $FolderId
+            storeId = $Store.id
+            isDefault = ($FolderId -eq $defaultCalendarId)
+            folder = $Folder
         }
+        if ($calendar.isDefault) { $catalog.Insert(0, $calendar) }
+        else { $catalog.Add($calendar) }
     }
-    catch { Add-ExportError $errors $Context 'Identify calendar folder' $_.Exception.Message }
+    catch { Add-ExportError $errors $Context 'Read calendar metadata' $_.Exception.Message }
 }
-Write-Host 'Checking the Outlook calendar navigation pane...'
-Find-NavigationCalendars $session $catalog $calendarById $errors
 
-$address = (Read-Host 'Colleague email address for shared calendar or free/busy [Enter to skip]').Trim()
-if ($address) {
-    Write-Host "Looking up $address in Outlook..."
-    Add-ColleagueCalendar $session $address $catalog $calendarById $errors
-}
 $selected = @(Read-CalendarSelection $catalog)
 $range = Read-DateRange
 $directory = Read-OutputDirectory
@@ -578,38 +423,23 @@ foreach ($calendar in $selected) {
         entryId = $calendar.entryId
         storeId = $calendar.storeId
         isDefault = $calendar.isDefault
-        colleagueAddress = $calendar.colleagueAddress
-        readMode = $null
+        colleagueAddress = $null
+        readMode = 'Appointments'
         status = 'Unavailable'
         recordCount = 0
     }
     $sources.Add($source)
     $firstRecord = $records.Count
     $firstError = $errors.Count
-    if ($null -ne $calendar.folder) {
-        $label = $calendar.path
-        if (-not $label) { $label = $calendar.name }
-        Write-Host "Reading calendar $label"
-        $source.readMode = 'Appointments'
-        try {
-            Read-AppointmentRecords $calendar $range $includeDetails $records $errors
-            $source.status = 'Complete'
-            if ($errors.Count -gt $firstError) { $source.status = 'Partial' }
-        }
-        catch {
-            Add-ExportError $errors $label 'Retrieve appointments' $_.Exception.Message
-            if ($records.Count -gt $firstRecord) { $source.status = 'Partial' }
-        }
+    Write-Host "Reading calendar $($calendar.path)"
+    try {
+        Read-AppointmentRecords $calendar $range $includeDetails $records $errors
+        $source.status = 'Complete'
+        if ($errors.Count -gt $firstError) { $source.status = 'Partial' }
     }
-
-    if ($source.status -eq 'Unavailable' -and $null -ne $calendar.recipient) {
-        Write-Host "Reading free/busy for $($calendar.colleagueAddress)"
-        $source.readMode = 'FreeBusy'
-        $beforeFreeBusy = $errors.Count
-        if (Read-FreeBusyRecords $calendar $range $includeDetails $records $errors) {
-            $source.status = 'Complete'
-            if ($errors.Count -gt $beforeFreeBusy) { $source.status = 'Partial' }
-        }
+    catch {
+        Add-ExportError $errors $calendar.path 'Retrieve appointments' $_.Exception.Message
+        if ($records.Count -gt $firstRecord) { $source.status = 'Partial' }
     }
     $source.recordCount = $records.Count - $firstRecord
     Write-Host "$($calendar.name) - $($source.recordCount) record(s), $($source.status)"
@@ -618,7 +448,7 @@ foreach ($calendar in $selected) {
 $sourceSummary = [ordered]@{
     type = 'Calendars'
     subjectAndLocationIncluded = $includeDetails
-    freeBusySlotMinutes = 30
+    freeBusySlotMinutes = $null
     calendars = $sources.ToArray()
 }
 $columns = @('calendarName', 'calendarPath', 'calendarEntryId', 'storeId', 'colleagueAddress', 'sourceType',

@@ -2,10 +2,16 @@ Outlook retrieval utilities
 ===========================
 
 Run on Windows with Classic Outlook and Windows PowerShell 5.1. Open Classic
-Outlook, sign in to the profile you want to export, and leave its main window
-open so the calendar script can discover calendars in the navigation pane.
-Each script runs independently. The scripts use the Outlook profile's existing
-permissions through COM and need no PowerShell modules or app registration.
+Outlook and sign in to the profile you want to export. Each script runs
+independently, uses existing Outlook permissions through COM, and needs no
+PowerShell modules or app registration.
+
+The scripts use the profile's default personal mail store. They skip public
+and shared stores, along with other mailboxes and data files outside the
+default store. They also skip hidden folders and everything beneath them.
+When Outlook returns an error checking visibility, the export skips the branch
+and reports the error. Known visible default folders such as Inbox and Calendar
+remain eligible.
 
 Unzip the download. Open Windows PowerShell, change to the extracted folder,
 and run one command at a time:
@@ -38,8 +44,8 @@ messages are also truncated. The script exports counts for attachments.
 
 Export-Folders.ps1
 ------------------
-Scans profile stores and nested folders, including empty mail folders. Each
-row includes storeName, storeId, folderName, folderPath, entryId (the folder
+Scans visible nested mail folders in the default store, including empty mail
+folders. Each row includes storeName, storeId, folderName, folderPath, entryId (the folder
 ID), parentId (an Outlook folder ID), and itemCount (all items in that folder
 only, or null when unavailable). A root has no parent ID. A parent may be
 absent from the export if Outlook reports it as a non-mail folder or denies
@@ -47,21 +53,16 @@ access to it.
 
 Export-Calendars.ps1
 --------------------
-Choose calendar numbers separated by commas. Enter a colleague email address
-to add their shared calendar if Outlook can open it, or to offer an Outlook
-free/busy lookup. Events that overlap the range keep their original start and
-end times, including recurring occurrences. Rows identify the calendar by
-name, path, and IDs where available, and include start, end, allDay, busyStatus,
-and sourceType. Subject and location are optional and come from the details
-the Outlook profile can read. Appointment rows represent events, so gaps do
-not establish availability.
+Choose calendar numbers separated by commas. The list includes the default
+Calendar and any other visible calendar folders in the default store. Events
+that overlap the range keep their original start and end times, including
+recurring occurrences. Rows identify the calendar by name, path, and IDs, and
+include start, end, allDay, busyStatus, and sourceType. Subject and location
+are optional. Appointment rows describe events. Empty time between rows has
+unknown availability.
 
-Free/busy rows combine consecutive 30-minute slots of the same status. The
-script reports Free only when Outlook returns it explicitly. Missing and
-unrecognized slots, failed lookups, and local clock-change days are Unknown.
-Free/busy rows have null allDay and no event details. Check source.calendars
-for each selection's readMode, status (Complete, Partial, or Unavailable),
-and recordCount. An unavailable calendar can have zero rows or Unknown rows.
+Check source.calendars for each selection's status (Complete, Partial, or
+Unavailable) and recordCount.
 
 Output
 ------
@@ -86,12 +87,13 @@ Manual smoke test in Classic Outlook
    for mail received that day. Check a midnight boundary, a Unicode subject,
    an empty range, and an opt-in excerpt.
 2. Compare folder paths and counts against Outlook for a parent, a nested
-   folder, and an empty folder. If the profile has an inaccessible branch,
-   confirm it appears in errors and accessible siblings still export.
+   folder, and an empty folder. If the profile exposes public, shared, or
+   hidden folders, check they are absent from the export. If a branch fails
+   to open, check errors and confirm accessible siblings still export.
 3. Compare two selected calendars against Outlook for a recurring event, an
    all-day event, and an event crossing the start date. Check an event ending
    at the opening midnight or starting at the closing midnight is excluded.
-   Compare a colleague's free/busy results against Scheduling Assistant and
-   verify an unavailable colleague produces no Free rows.
+   Check that the selection list contains only calendars in the default
+   store. If you have a visible custom calendar, check that it appears.
 4. Check the original Outlook counts, read states, flags, folder locations,
    and calendar events after running the exports.

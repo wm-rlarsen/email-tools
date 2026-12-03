@@ -1,7 +1,7 @@
 {
   "schemaVersion": "1.0",
   "utility": "calendars",
-  "exportedAt": "2026-12-03T06:44:19.5267349Z",
+  "exportedAt": "2026-12-03T18:06:43.4940426Z",
   "timeZone": {
     "id": "America/Los_Angeles",
     "offsetAtExport": "-08:00"
@@ -9,7 +9,7 @@
   "source": {
     "type": "Calendars",
     "subjectAndLocationIncluded": false,
-    "freeBusySlotMinutes": 30,
+    "freeBusySlotMinutes": null,
     "calendars": [
       {
         "name": "Calendar",
@@ -24,25 +24,14 @@
       },
       {
         "name": "Studio – Équipe",
-        "path": "\\\\Shared Mailbox\\Studio – Équipe",
-        "entryId": "CCDD0501",
-        "storeId": "CCDD0002",
+        "path": "\\\\Demo Mailbox\\Studio – Équipe",
+        "entryId": "AABB0502",
+        "storeId": "AABB0001",
         "isDefault": false,
         "colleagueAddress": null,
         "readMode": "Appointments",
         "status": "Complete",
         "recordCount": 1
-      },
-      {
-        "name": "colleague@example.test",
-        "path": null,
-        "entryId": null,
-        "storeId": null,
-        "isDefault": false,
-        "colleagueAddress": "colleague@example.test",
-        "readMode": "FreeBusy",
-        "status": "Partial",
-        "recordCount": 5
       }
     ]
   },
@@ -114,92 +103,27 @@
     },
     {
       "calendarName": "Studio – Équipe",
-      "calendarPath": "\\\\Shared Mailbox\\Studio – Équipe",
-      "calendarEntryId": "CCDD0501",
-      "storeId": "CCDD0002",
+      "calendarPath": "\\\\Demo Mailbox\\Studio – Équipe",
+      "calendarEntryId": "AABB0502",
+      "storeId": "AABB0001",
       "colleagueAddress": null,
       "sourceType": "Appointments",
       "start": "2026-12-01T13:00:00.0000000-08:00",
       "end": "2026-12-01T14:00:00.0000000-08:00",
       "allDay": false,
       "busyStatus": "WorkingElsewhere"
-    },
-    {
-      "calendarName": "colleague@example.test",
-      "calendarPath": null,
-      "calendarEntryId": null,
-      "storeId": null,
-      "colleagueAddress": "colleague@example.test",
-      "sourceType": "FreeBusy",
-      "start": "2026-12-01T00:00:00.0000000-08:00",
-      "end": "2026-12-01T09:00:00.0000000-08:00",
-      "allDay": null,
-      "busyStatus": "Busy"
-    },
-    {
-      "calendarName": "colleague@example.test",
-      "calendarPath": null,
-      "calendarEntryId": null,
-      "storeId": null,
-      "colleagueAddress": "colleague@example.test",
-      "sourceType": "FreeBusy",
-      "start": "2026-12-01T09:00:00.0000000-08:00",
-      "end": "2026-12-01T14:00:00.0000000-08:00",
-      "allDay": null,
-      "busyStatus": "Free"
-    },
-    {
-      "calendarName": "colleague@example.test",
-      "calendarPath": null,
-      "calendarEntryId": null,
-      "storeId": null,
-      "colleagueAddress": "colleague@example.test",
-      "sourceType": "FreeBusy",
-      "start": "2026-12-01T14:00:00.0000000-08:00",
-      "end": "2026-12-01T18:00:00.0000000-08:00",
-      "allDay": null,
-      "busyStatus": "Busy"
-    },
-    {
-      "calendarName": "colleague@example.test",
-      "calendarPath": null,
-      "calendarEntryId": null,
-      "storeId": null,
-      "colleagueAddress": "colleague@example.test",
-      "sourceType": "FreeBusy",
-      "start": "2026-12-01T18:00:00.0000000-08:00",
-      "end": "2026-12-01T19:00:00.0000000-08:00",
-      "allDay": null,
-      "busyStatus": "Tentative"
-    },
-    {
-      "calendarName": "colleague@example.test",
-      "calendarPath": null,
-      "calendarEntryId": null,
-      "storeId": null,
-      "colleagueAddress": "colleague@example.test",
-      "sourceType": "FreeBusy",
-      "start": "2026-12-01T19:00:00.0000000-08:00",
-      "end": "2026-12-03T00:00:00.0000000-08:00",
-      "allDay": null,
-      "busyStatus": "Unknown"
     }
   ],
   "errors": [
     {
-      "source": "\\\\Demo Mailbox / child #2",
+      "source": "\\\\Demo Mailbox / child #4",
       "operation": "Open subfolder",
       "message": "Exception calling \"Item\" with \"1\" argument(s): \"Access denied (synthetic branch)\""
     },
     {
-      "source": "colleague@example.test",
-      "operation": "Open shared calendar",
-      "message": "Exception calling \"GetSharedDefaultFolder\" with \"2\" argument(s): \"Shared calendar folder permission denied.\""
-    },
-    {
-      "source": "colleague@example.test",
-      "operation": "Decode free/busy",
-      "message": "Missing or unrecognized slots in the response starting 2026-12-01."
+      "source": "\\\\Demo Mailbox / child #7",
+      "operation": "Check folder scope and visibility",
+      "message": "Exception calling \"GetProperty\" with \"1\" argument(s): \"Could not read folder visibility\""
     }
   ]
 }

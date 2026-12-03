@@ -2,7 +2,7 @@
 #requires -Version 5.1
 $ErrorActionPreference = 'Stop'
 
-function Get-OutlookSession {
+function Get-DefaultOutlookStore {
     if ($env:OS -ne 'Windows_NT') {
         throw 'Run this script in Windows PowerShell with Classic Outlook installed.'
     }
@@ -11,14 +11,34 @@ function Get-OutlookSession {
     try {
         $application = New-Object -ComObject Outlook.Application
         $session = $application.GetNamespace('MAPI')
-        $storeCount = $session.Stores.Count
-        if ($storeCount -eq 0) { throw 'The Outlook profile has no open stores.' }
-        Write-Host "Outlook profile ready with $storeCount store(s)."
-        return $session
+        $store = $session.DefaultStore
+        if ($null -eq $store) { throw 'The Outlook profile has no default store.' }
+        # Only a primary Exchange mailbox or a non-Exchange default store is eligible.
+        if ($store.ExchangeStoreType -notin @(0, 3)) {
+            throw 'The default store is not a personal mailbox store.'
+        }
+        Write-Host "Using default Outlook store $($store.DisplayName)."
+        return $store
     }
     catch {
-        throw "Could not open the Classic Outlook profile. Open Classic Outlook, sign in, and try again. $($_.Exception.Message)"
+        throw "Could not open the default Classic Outlook mailbox store. Check the active Outlook profile. $($_.Exception.Message)"
     }
+}
+
+function Test-OutlookFolderVisible($Folder) {
+    try {
+        $hidden = $Folder.PropertyAccessor.GetProperty('http://schemas.microsoft.com/mapi/proptag/0x10F4000B')
+    }
+    catch {
+        # Some providers omit PR_ATTR_HIDDEN for visible folders.
+        for ($cause = $_.Exception; $null -ne $cause; $cause = $cause.InnerException) {
+            if ($cause.HResult -eq -2147221233) { return $true } # MAPI_E_NOT_FOUND
+        }
+        throw
+    }
+
+    if ($hidden -isnot [bool]) { throw 'Outlook did not return a folder visibility flag.' }
+    return -not $hidden
 }
 
 function Read-OutputDirectory {
@@ -171,37 +191,26 @@ function Format-UtcAsLocalTimestamp([datetime]$Date) {
     return [TimeZoneInfo]::ConvertTime($utc, [TimeZoneInfo]::Local).ToString('o', [cultureinfo]::InvariantCulture)
 }
 
-function Get-MailFolder($Session, [string]$Path) {
+function Get-MailFolder($Store, [string]$Path) {
     if ($Path -eq 'Inbox') {
-        $folder = $Session.DefaultStore.GetDefaultFolder(6) # olFolderInbox
-        if ($null -eq $folder) { throw 'The default store has no accessible Inbox.' }
-        return $folder
+        $inbox = $Store.GetDefaultFolder(6) # olFolderInbox
+        if ($null -eq $inbox) { throw 'The default store has no accessible Inbox.' }
+        $Path = [string]$inbox.FolderPath
     }
     if (-not $Path.StartsWith('\\')) {
         throw 'Enter Inbox or a full Outlook folder path beginning with two backslashes.'
     }
 
     $parts = $Path.Trim('\') -split '\\'
-    $roots = $Session.Folders
-    $folder = $null
-    for ($index = 1; $index -le $roots.Count; $index++) {
-        try {
-            $root = $roots.Item($index)
-            $rootName = [string]$root.Name
-        }
-        catch { continue }
-        if ($rootName -eq $parts[0]) {
-            if ($null -ne $folder) { throw "Multiple store roots are named '$rootName'. Outlook folder paths are ambiguous for these stores." }
-            $folder = $root
-        }
+    $folder = $Store.GetRootFolder()
+    if ($parts[0] -ne ([string]$folder.FolderPath).Trim('\')) { throw 'Enter a folder path in your default Outlook store.' }
+
+    for ($index = 0; $index -lt $parts.Length; $index++) {
+        if ($index -gt 0) { $folder = $folder.Folders.Item($parts[$index]) }
+        if ($folder.StoreID -ne $Store.StoreID) { throw 'The requested folder is outside your default Outlook store.' }
+        if (-not (Test-OutlookFolderVisible $folder)) { throw 'The requested path enters a hidden folder.' }
     }
-    if ($null -eq $folder) { throw "Store root '$($parts[0])' was not found." }
-    for ($index = 1; $index -lt $parts.Length; $index++) {
-        $folder = $folder.Folders.Item($parts[$index])
-    }
-    if ($null -eq $folder -or $folder.DefaultItemType -ne 0) {
-        throw 'The specified path does not resolve to a mail folder.'
-    }
+    if ($folder.DefaultItemType -ne 0) { throw 'The specified path does not resolve to a mail folder.' }
     return $folder
 }
 
@@ -356,7 +365,7 @@ function Read-MailRecords {
     Write-Host "Mail scan finished. Checked $inspected matching folder item(s)."
 }
 
-$session = Get-OutlookSession
+$store = Get-DefaultOutlookStore
 $range = Read-DateRange
 $path = (Read-Host 'Source folder [Enter for Inbox, or use \\Store\Folder]').Trim()
 if (-not $path) { $path = 'Inbox' }
@@ -375,7 +384,7 @@ $source = [ordered]@{
 }
 Write-Host "Opening mail folder $path..."
 try {
-    $folder = Get-MailFolder $session $path
+    $folder = Get-MailFolder $store $path
     $source.folderPath = [string]$folder.FolderPath
     $source.folderEntryId = [string]$folder.EntryID
     $source.storeId = [string]$folder.StoreID
