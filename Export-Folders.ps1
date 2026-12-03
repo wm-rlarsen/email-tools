@@ -41,9 +41,9 @@ function Test-OutlookFolderVisible($Folder) {
     return -not $hidden
 }
 
-function Read-OutputDirectory {
-    $defaultPath = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'OutlookExports'
-    $answer = (Read-Host "Local output directory [Enter for $defaultPath]").Trim()
+function Read-OutputDirectory([string]$Kind) {
+    $defaultPath = Join-Path '.' $Kind
+    $answer = (Read-Host "Local output base directory [Enter for .\$Kind]").Trim()
     if (-not $answer) { $answer = $defaultPath }
 
     $provider = $null
@@ -68,15 +68,38 @@ function Add-ExportError($Errors, [string]$Source, [string]$Operation, [string]$
     Write-Warning "[$Source] $Operation - $Message"
 }
 
+function Write-ExportCsv([string]$Path, $Records, [string[]]$Columns) {
+    $csv = if ($Records.Count -eq 0) {
+        $header = [ordered]@{}
+        foreach ($name in $Columns) { $header[$name] = $null }
+        [pscustomobject]$header | ConvertTo-Csv -NoTypeInformation | Select-Object -First 1
+    }
+    else {
+        $Records | ForEach-Object {
+            $row = [ordered]@{}
+            foreach ($column in $Columns) {
+                $value = $_.$column
+                if ($value -is [array]) {
+                    $value = ConvertTo-Json -InputObject $value -Depth 6 -Compress
+                }
+                # Keep spreadsheet formulas inert. JSON retains the original values.
+                if ($value -is [string] -and $value -match '(^\s*[=+@-])|(^[\t\r\n])') {
+                    $value = "'" + $value
+                }
+                $row[$column] = $value
+            }
+            [pscustomobject]$row
+        } | ConvertTo-Csv -NoTypeInformation
+    }
+    [IO.File]::WriteAllLines($Path, [string[]]@($csv), [Text.UTF8Encoding]::new($true))
+}
+
 function Write-Export {
     param($Kind, $Directory, $Source, $Bounds, $Records, $Errors, [string[]]$Columns)
 
     $now = [DateTimeOffset]::Now
-    $suffix = [Guid]::NewGuid().ToString('N').Substring(0, 8)
-    $name = '{0}_{1}_{2}' -f $Kind, $now.ToString('yyyyMMdd_HHmmss_fff', [cultureinfo]::InvariantCulture), $suffix
-    $final = Join-Path $Directory $name
-    $temporary = Join-Path $Directory ".$name.tmp"
     $invariant = [cultureinfo]::InvariantCulture
+    $temporary = Join-Path $Directory ('.export_{0}.tmp' -f [Guid]::NewGuid().ToString('N'))
     $payload = [ordered]@{
         schemaVersion = '1.0'
         utility = $Kind
@@ -97,30 +120,20 @@ function Write-Export {
         $json = ConvertTo-Json -InputObject $payload -Depth 12
         [IO.File]::WriteAllText((Join-Path $temporary "$Kind.json"), $json + [Environment]::NewLine, [Text.UTF8Encoding]::new($false))
 
-        $csv = if ($Records.Count -eq 0) {
-            $header = [ordered]@{}
-            foreach ($name in $Columns) { $header[$name] = $null }
-            [pscustomobject]$header | ConvertTo-Csv -NoTypeInformation | Select-Object -First 1
+        Write-ExportCsv (Join-Path $temporary "$Kind.csv") $Records $Columns
+        $stamp = $now
+        while ($true) {
+            $final = Join-Path $Directory $stamp.ToString('yyyyMMdd_HHmmss_fff', $invariant)
+            try {
+                [IO.Directory]::Move($temporary, $final)
+                break
+            }
+            catch [IO.IOException] {
+                if (-not ([IO.Directory]::Exists($final) -or [IO.File]::Exists($final))) { throw }
+                # Keep both exports if another run claimed the same timestamp.
+                $stamp = $stamp.AddMilliseconds(1)
+            }
         }
-        else {
-            $Records | ForEach-Object {
-                $row = [ordered]@{}
-                foreach ($column in $Columns) {
-                    $value = $_.$column
-                    if ($value -is [array]) {
-                        $value = ConvertTo-Json -InputObject $value -Depth 6 -Compress
-                    }
-                    # Keep spreadsheet formulas inert. JSON retains the original values.
-                    if ($value -is [string] -and $value -match '(^\s*[=+@-])|(^[\t\r\n])') {
-                        $value = "'" + $value
-                    }
-                    $row[$column] = $value
-                }
-                [pscustomobject]$row
-            } | ConvertTo-Csv -NoTypeInformation
-        }
-        [IO.File]::WriteAllLines((Join-Path $temporary "$Kind.csv"), [string[]]@($csv), [Text.UTF8Encoding]::new($true))
-        [IO.Directory]::Move($temporary, $final)
     }
     finally {
         if ([IO.Directory]::Exists($temporary)) {
@@ -201,7 +214,7 @@ function Visit-DefaultOutlookStore {
 }
 
 $store = Get-DefaultOutlookStore
-$directory = Read-OutputDirectory
+$directory = Read-OutputDirectory 'folders'
 $errors = [Collections.Generic.List[object]]::new()
 $records = [Collections.Generic.List[object]]::new()
 

@@ -1,7 +1,7 @@
 {
   "schemaVersion": "1.0",
   "utility": "calendars",
-  "exportedAt": "2026-12-03T18:06:43.4940426Z",
+  "exportedAt": "2026-12-03T18:43:55.9172814Z",
   "timeZone": {
     "id": "America/Los_Angeles",
     "offsetAtExport": "-08:00"
@@ -10,6 +10,9 @@
     "type": "Calendars",
     "subjectAndLocationIncluded": false,
     "freeBusySlotMinutes": null,
+    "selectedGroups": [
+      "Studio team"
+    ],
     "calendars": [
       {
         "name": "Calendar",
@@ -20,18 +23,32 @@
         "colleagueAddress": null,
         "readMode": "Appointments",
         "status": "Complete",
-        "recordCount": 5
+        "recordCount": 5,
+        "csvFile": "calendar_01_Calendar.csv"
       },
       {
-        "name": "Studio – Équipe",
-        "path": "\\\\Demo Mailbox\\Studio – Équipe",
-        "entryId": "AABB0502",
-        "storeId": "AABB0001",
+        "name": "Alex: Chen",
+        "path": "\\\\Alex Chen\\Calendar",
+        "entryId": "CCDD0501",
+        "storeId": "CCDD0002",
         "isDefault": false,
         "colleagueAddress": null,
         "readMode": "Appointments",
         "status": "Complete",
-        "recordCount": 1
+        "recordCount": 1,
+        "csvFile": "calendar_02_Alex- Chen.csv"
+      },
+      {
+        "name": "Alex: Chen",
+        "path": "\\\\Alex Chen\\Empty",
+        "entryId": "CCDD0502",
+        "storeId": "CCDD0002",
+        "isDefault": false,
+        "colleagueAddress": null,
+        "readMode": "Appointments",
+        "status": "Complete",
+        "recordCount": 0,
+        "csvFile": "calendar_03_Alex- Chen.csv"
       }
     ]
   },
@@ -102,16 +119,16 @@
       "busyStatus": "Busy"
     },
     {
-      "calendarName": "Studio – Équipe",
-      "calendarPath": "\\\\Demo Mailbox\\Studio – Équipe",
-      "calendarEntryId": "AABB0502",
-      "storeId": "AABB0001",
+      "calendarName": "Alex: Chen",
+      "calendarPath": "\\\\Alex Chen\\Calendar",
+      "calendarEntryId": "CCDD0501",
+      "storeId": "CCDD0002",
       "colleagueAddress": null,
       "sourceType": "Appointments",
-      "start": "2026-12-01T13:00:00.0000000-08:00",
-      "end": "2026-12-01T14:00:00.0000000-08:00",
+      "start": "2026-12-01T11:00:00.0000000-08:00",
+      "end": "2026-12-01T12:00:00.0000000-08:00",
       "allDay": false,
-      "busyStatus": "WorkingElsewhere"
+      "busyStatus": "Busy"
     }
   ],
   "errors": [
@@ -124,6 +141,11 @@
       "source": "\\\\Demo Mailbox / child #7",
       "operation": "Check folder scope and visibility",
       "message": "Exception calling \"GetProperty\" with \"1\" argument(s): \"Could not read folder visibility\""
+    },
+    {
+      "source": "Studio team / Missing folder",
+      "operation": "Open calendar from group",
+      "message": "Outlook did not expose a calendar folder for this group entry."
     }
   ]
 }

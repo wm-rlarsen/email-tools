@@ -2,13 +2,15 @@ Outlook retrieval utilities
 ===========================
 
 Run on Windows with Classic Outlook and Windows PowerShell 5.1. Open Classic
-Outlook and sign in to the profile you want to export. Each script runs
-independently, uses existing Outlook permissions through COM, and needs no
-PowerShell modules or app registration.
+Outlook and sign in to the profile you want to export. Leave the main Outlook
+window open to use calendar groups. Each script runs independently, uses
+existing Outlook permissions through COM, and needs no PowerShell modules or
+app registration.
 
-The scripts use the profile's default personal mail store. They skip public
-and shared stores, along with other mailboxes and data files outside the
-default store. They also skip hidden folders and everything beneath them.
+Email and folder exports use the profile's default personal mail store.
+Calendar discovery starts in that store. Selecting a calendar group also
+includes accessible calendars linked directly in that group. Public folders
+and hidden folder branches are skipped.
 When Outlook returns an error checking visibility, the export skips the branch
 and reports the error. Known visible default folders such as Inbox and Calendar
 remain eligible.
@@ -21,10 +23,11 @@ and run one command at a time:
     powershell.exe -NoProfile -STA -File .\Export-Calendars.ps1
 
 Follow the prompts. Enter dates as YYYY-MM-DD, with both days included in
-Windows local time. Press Enter at the output prompt to use
-%LOCALAPPDATA%\OutlookExports, or pick another local folder. Choose a folder
-outside OneDrive or another sync directory if you want to keep the files on
-this computer. If Windows blocks a downloaded script under a policy that
+Windows local time. Press Enter at the output prompt to save under the current
+terminal directory in .\emails\<timestamp>\, .\folders\<timestamp>\, or
+.\calendars\<timestamp>\. Enter another local base directory if you prefer.
+Choose a folder outside OneDrive or another sync directory if you want to keep
+the files on this computer. If Windows blocks a downloaded script under a policy that
 allows local scripts, review the file and use its Properties > Unblock option
 when available. Outlook may prompt before granting access to protected
 properties such as email addresses.
@@ -53,16 +56,22 @@ access to it.
 
 Export-Calendars.ps1
 --------------------
-Choose calendar numbers separated by commas. The list includes the default
-Calendar and any other visible calendar folders in the default store. Events
+Choose numbers separated by commas from a menu of individual calendars and
+calendar groups. The menu lists visible calendars from your default store,
+plus Outlook's My Calendars group and your custom groups. A group adds its
+accessible calendar entries, including explicitly linked shared calendars.
+Selecting the same calendar through multiple choices adds it once. Events
 that overlap the range keep their original start and end times, including
 recurring occurrences. Rows identify the calendar by name, path, and IDs, and
 include start, end, allDay, busyStatus, and sourceType. Subject and location
 are optional. Appointment rows describe events. Empty time between rows has
 unknown availability.
 
-Check source.calendars for each selection's status (Complete, Partial, or
-Unavailable) and recordCount.
+The export includes calendars.json and calendars.csv for the full selection
+and one CSV per calendar, including a header-only CSV when it has no rows.
+Check source.calendars for each calendar's status (Complete, Partial, or
+Unavailable), recordCount, and csvFile. source.selectedGroups lists the groups
+you selected.
 
 Output
 ------
@@ -93,7 +102,7 @@ Manual smoke test in Classic Outlook
 3. Compare two selected calendars against Outlook for a recurring event, an
    all-day event, and an event crossing the start date. Check an event ending
    at the opening midnight or starting at the closing midnight is excluded.
-   Check that the selection list contains only calendars in the default
-   store. If you have a visible custom calendar, check that it appears.
+   Select a custom group and one of its calendars if both are in the menu.
+   Check that its calendars appear once each and that each gets its own CSV.
 4. Check the original Outlook counts, read states, flags, folder locations,
    and calendar events after running the exports.

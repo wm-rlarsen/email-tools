@@ -41,9 +41,9 @@ function Test-OutlookFolderVisible($Folder) {
     return -not $hidden
 }
 
-function Read-OutputDirectory {
-    $defaultPath = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'OutlookExports'
-    $answer = (Read-Host "Local output directory [Enter for $defaultPath]").Trim()
+function Read-OutputDirectory([string]$Kind) {
+    $defaultPath = Join-Path '.' $Kind
+    $answer = (Read-Host "Local output base directory [Enter for .\$Kind]").Trim()
     if (-not $answer) { $answer = $defaultPath }
 
     $provider = $null
@@ -68,15 +68,38 @@ function Add-ExportError($Errors, [string]$Source, [string]$Operation, [string]$
     Write-Warning "[$Source] $Operation - $Message"
 }
 
+function Write-ExportCsv([string]$Path, $Records, [string[]]$Columns) {
+    $csv = if ($Records.Count -eq 0) {
+        $header = [ordered]@{}
+        foreach ($name in $Columns) { $header[$name] = $null }
+        [pscustomobject]$header | ConvertTo-Csv -NoTypeInformation | Select-Object -First 1
+    }
+    else {
+        $Records | ForEach-Object {
+            $row = [ordered]@{}
+            foreach ($column in $Columns) {
+                $value = $_.$column
+                if ($value -is [array]) {
+                    $value = ConvertTo-Json -InputObject $value -Depth 6 -Compress
+                }
+                # Keep spreadsheet formulas inert. JSON retains the original values.
+                if ($value -is [string] -and $value -match '(^\s*[=+@-])|(^[\t\r\n])') {
+                    $value = "'" + $value
+                }
+                $row[$column] = $value
+            }
+            [pscustomobject]$row
+        } | ConvertTo-Csv -NoTypeInformation
+    }
+    [IO.File]::WriteAllLines($Path, [string[]]@($csv), [Text.UTF8Encoding]::new($true))
+}
+
 function Write-Export {
-    param($Kind, $Directory, $Source, $Bounds, $Records, $Errors, [string[]]$Columns)
+    param($Kind, $Directory, $Source, $Bounds, $Records, $Errors, [string[]]$Columns, $CalendarCsvs)
 
     $now = [DateTimeOffset]::Now
-    $suffix = [Guid]::NewGuid().ToString('N').Substring(0, 8)
-    $name = '{0}_{1}_{2}' -f $Kind, $now.ToString('yyyyMMdd_HHmmss_fff', [cultureinfo]::InvariantCulture), $suffix
-    $final = Join-Path $Directory $name
-    $temporary = Join-Path $Directory ".$name.tmp"
     $invariant = [cultureinfo]::InvariantCulture
+    $temporary = Join-Path $Directory ('.export_{0}.tmp' -f [Guid]::NewGuid().ToString('N'))
     $payload = [ordered]@{
         schemaVersion = '1.0'
         utility = $Kind
@@ -97,30 +120,23 @@ function Write-Export {
         $json = ConvertTo-Json -InputObject $payload -Depth 12
         [IO.File]::WriteAllText((Join-Path $temporary "$Kind.json"), $json + [Environment]::NewLine, [Text.UTF8Encoding]::new($false))
 
-        $csv = if ($Records.Count -eq 0) {
-            $header = [ordered]@{}
-            foreach ($name in $Columns) { $header[$name] = $null }
-            [pscustomobject]$header | ConvertTo-Csv -NoTypeInformation | Select-Object -First 1
+        Write-ExportCsv (Join-Path $temporary "$Kind.csv") $Records $Columns
+        foreach ($entry in $CalendarCsvs.GetEnumerator()) {
+            Write-ExportCsv (Join-Path $temporary $entry.Key) $entry.Value $Columns
         }
-        else {
-            $Records | ForEach-Object {
-                $row = [ordered]@{}
-                foreach ($column in $Columns) {
-                    $value = $_.$column
-                    if ($value -is [array]) {
-                        $value = ConvertTo-Json -InputObject $value -Depth 6 -Compress
-                    }
-                    # Keep spreadsheet formulas inert. JSON retains the original values.
-                    if ($value -is [string] -and $value -match '(^\s*[=+@-])|(^[\t\r\n])') {
-                        $value = "'" + $value
-                    }
-                    $row[$column] = $value
-                }
-                [pscustomobject]$row
-            } | ConvertTo-Csv -NoTypeInformation
+        $stamp = $now
+        while ($true) {
+            $final = Join-Path $Directory $stamp.ToString('yyyyMMdd_HHmmss_fff', $invariant)
+            try {
+                [IO.Directory]::Move($temporary, $final)
+                break
+            }
+            catch [IO.IOException] {
+                if (-not ([IO.Directory]::Exists($final) -or [IO.File]::Exists($final))) { throw }
+                # Keep both exports if another run claimed the same timestamp.
+                $stamp = $stamp.AddMilliseconds(1)
+            }
         }
-        [IO.File]::WriteAllLines((Join-Path $temporary "$Kind.csv"), [string[]]@($csv), [Text.UTF8Encoding]::new($true))
-        [IO.Directory]::Move($temporary, $final)
     }
     finally {
         if ([IO.Directory]::Exists($temporary)) {
@@ -258,38 +274,135 @@ function Visit-DefaultOutlookStore {
     Write-Host "Finished $context. Inspected $foldersVisited visible folder(s)."
 }
 
-function Read-CalendarSelection($Catalog) {
-    if ($Catalog.Count -eq 0) {
-        Write-Host 'Outlook returned no selectable calendars.'
+function Get-MyCalendarGroups($Store, $Errors) {
+    try {
+        $explorer = $Store.Application.ActiveExplorer()
+        if ($null -eq $explorer) { throw 'Open the main Outlook window to use calendar groups.' }
+        $module = $explorer.NavigationPane.Modules.GetNavigationModule(1) # olModuleCalendar
+        $groups = $module.NavigationGroups
+        $count = $groups.Count
+    }
+    catch {
+        Add-ExportError $Errors 'Outlook calendar groups' 'Open calendar navigation pane' $_.Exception.Message
         return
     }
-    Write-Host 'Calendars'
-    for ($index = 0; $index -lt $Catalog.Count; $index++) {
-        $calendar = $Catalog[$index]
-        $label = $calendar.path
-        if ($calendar.isDefault) { $label += ' (default)' }
-        Write-Host ("  {0}. {1}" -f ($index + 1), $label)
+
+    for ($index = 1; $index -le $count; $index++) {
+        try {
+            $group = $groups.Item($index)
+            # Outlook's My Calendars group and user-defined groups.
+            if ($group.GroupType -in @(0, 1)) {
+                [pscustomobject]@{ name = [string]$group.Name; navigationGroup = $group }
+            }
+        }
+        catch { Add-ExportError $Errors "Calendar group #$index" 'Read calendar group' $_.Exception.Message }
+    }
+}
+
+function Test-GroupCalendarVisible($Folder) {
+    $folderStore = $Folder.Store
+    if ($null -ne $folderStore -and $folderStore.ExchangeStoreType -eq 2) { return $false } # Public Folders
+    if (-not (Test-OutlookFolderVisible $Folder)) { return $false }
+
+    # Outlook can expose an unmounted delegated default folder without a Store or accessible parents.
+    if ($null -ne $folderStore) {
+        for ($parent = $Folder.Parent; $null -ne $parent -and $parent.Class -eq 2; $parent = $parent.Parent) {
+            if (-not (Test-OutlookFolderVisible $parent)) { return $false }
+        }
+    }
+    return $true
+}
+
+function Get-GroupCalendars($Group, [string]$DefaultStoreId, [string]$DefaultCalendarId, $Errors) {
+    Write-Host "Reading calendar group $($Group.name)..."
+    try {
+        $links = $Group.navigationGroup.NavigationFolders
+        $count = $links.Count
+    }
+    catch {
+        Add-ExportError $Errors $Group.name 'List calendars in group' $_.Exception.Message
+        return
     }
 
+    for ($index = 1; $index -le $count; $index++) {
+        $context = "$($Group.name) / calendar #$index"
+        try {
+            $link = $links.Item($index)
+            $name = [string]$link.DisplayName
+            if ($name) { $context = "$($Group.name) / $name" }
+            $folder = $link.Folder
+            if ($null -eq $folder) { throw 'Outlook did not expose a calendar folder for this group entry.' }
+            if (-not (Test-GroupCalendarVisible $folder) -or $folder.DefaultItemType -ne 1) { continue }
+
+            $storeId = [string]$folder.StoreID
+            $entryId = [string]$folder.EntryID
+            if (-not $storeId -or -not $entryId) { throw 'Outlook did not supply both calendar IDs.' }
+            if (-not $name) { $name = [string]$folder.Name }
+            [pscustomobject]@{
+                name = $name
+                path = [string]$folder.FolderPath
+                entryId = $entryId
+                storeId = $storeId
+                isDefault = ($storeId -eq $DefaultStoreId -and $entryId -eq $DefaultCalendarId)
+                folder = $folder
+            }
+        }
+        catch { Add-ExportError $Errors $context 'Open calendar from group' $_.Exception.Message }
+    }
+}
+
+function Read-CalendarSelection($Calendars, $Groups) {
+    $options = @(
+        foreach ($calendar in $Calendars) {
+            $label = $calendar.path
+            if ($calendar.isDefault) { $label += ' (default)' }
+            [pscustomobject]@{ label = $label; calendar = $calendar; group = $null }
+        }
+        foreach ($group in $Groups) {
+            [pscustomobject]@{ label = "$($group.name) (group)"; calendar = $null; group = $group }
+        }
+    )
+    if ($options.Count -eq 0) {
+        Write-Host 'Outlook returned no selectable calendars or groups.'
+        return
+    }
+    Write-Host 'Calendars and my calendar groups'
+    for ($index = 0; $index -lt $options.Count; $index++) {
+        Write-Host ("  {0}. {1}" -f ($index + 1), $options[$index].label)
+    }
+
+    $prompt = 'Calendar and group numbers, comma-separated'
+    if ($Calendars.Count -gt 0) { $prompt += ' [Enter for 1]' }
     while ($true) {
-        $answer = (Read-Host 'Calendar numbers, comma-separated [Enter for 1]').Trim()
-        if (-not $answer) { $answer = '1' }
+        $answer = (Read-Host $prompt).Trim()
+        if (-not $answer -and $Calendars.Count -gt 0) { $answer = '1' }
         $selection = [Collections.Generic.List[int]]::new()
         $valid = $true
         foreach ($part in ($answer -split ',')) {
             $number = 0
-            if (-not [int]::TryParse($part.Trim(), [ref]$number) -or $number -lt 1 -or $number -gt $Catalog.Count) {
+            if (-not [int]::TryParse($part.Trim(), [ref]$number) -or $number -lt 1 -or $number -gt $options.Count) {
                 $valid = $false
                 break
             }
             if (-not $selection.Contains($number)) { $selection.Add($number) }
         }
         if ($valid) {
-            foreach ($number in $selection) { $Catalog[$number - 1] }
+            foreach ($number in $selection) { $options[$number - 1] }
             return
         }
-        Write-Host 'Enter one or more valid calendar numbers separated by commas.'
+        Write-Host 'Enter one or more valid calendar or group numbers separated by commas.'
     }
+}
+
+function Get-CalendarCsvName([int]$Number, [string]$Name) {
+    $safeName = ($Name -replace '[<>:"/\\|?*\x00-\x1F]+', '-').Trim([char[]]' .')
+    if ($safeName.Length -gt 80) {
+        $length = 80
+        if ([char]::IsHighSurrogate($safeName[$length - 1])) { $length-- }
+        $safeName = $safeName.Substring(0, $length).TrimEnd([char[]]' .')
+    }
+    if (-not $safeName) { $safeName = 'Calendar' }
+    return ('calendar_{0:D2}_{1}.csv' -f $Number, $safeName)
 }
 
 function Add-CalendarRecord {
@@ -325,12 +438,11 @@ function Read-AppointmentRecords {
     $end = Format-OutlookFilterDate $Range.EndExclusive
     $matches = $items.Restrict("[Start] < '$end' AND [End] >= '$start'")
     $checked = 0
-    $initialCount = $Records.Count
     # A series can repeat forever. Use the date restriction and the sorted start bound, never Count.
     for ($item = $matches.GetFirst(); $null -ne $item; $item = $matches.GetNext()) {
         $checked++
         if (($checked % 250) -eq 0) {
-            Write-Host "Checking matching event $checked in $($Calendar.path). Collected $($Records.Count - $initialCount) occurrence(s) so far."
+            Write-Host "Checking matching event $checked in $($Calendar.path). Collected $($Records.Count) occurrence(s) so far."
         }
         $context = "$($Calendar.path) / occurrence #$checked"
         try {
@@ -409,13 +521,33 @@ Visit-DefaultOutlookStore $store $errors {
     catch { Add-ExportError $errors $Context 'Read calendar metadata' $_.Exception.Message }
 }
 
-$selected = @(Read-CalendarSelection $catalog)
+Write-Host 'Looking for your calendar groups in the Outlook navigation pane...'
+$groups = @(Get-MyCalendarGroups $store $errors)
+$choices = @(Read-CalendarSelection $catalog $groups)
+$selectedGroups = [Collections.Generic.List[string]]::new()
+$selected = [Collections.Generic.List[object]]::new()
+$seen = @{}
+$defaultStoreId = [string]$store.StoreID
+foreach ($choice in $choices) {
+    $candidates = @($choice.calendar)
+    if ($null -ne $choice.group) {
+        $selectedGroups.Add($choice.group.name)
+        $candidates = @(Get-GroupCalendars $choice.group $defaultStoreId $defaultCalendarId $errors)
+    }
+    foreach ($calendar in $candidates) {
+        $key = "$($calendar.storeId)|$($calendar.entryId)"
+        if ($seen.ContainsKey($key)) { continue }
+        $seen[$key] = $true
+        $selected.Add($calendar)
+    }
+}
 $range = Read-DateRange
-$directory = Read-OutputDirectory
+$directory = Read-OutputDirectory 'calendars'
 $includeDetails = Read-Yes 'Include subject and location when Outlook provides them'
 
 Write-Host "Exporting $($selected.Count) selected calendar(s) for $($range.Metadata.startDate) through $($range.Metadata.endDate), inclusive."
 $sources = [Collections.Generic.List[object]]::new()
+$calendarCsvs = [ordered]@{}
 foreach ($calendar in $selected) {
     $source = [pscustomobject][ordered]@{
         name = $calendar.name
@@ -427,21 +559,24 @@ foreach ($calendar in $selected) {
         readMode = 'Appointments'
         status = 'Unavailable'
         recordCount = 0
+        csvFile = Get-CalendarCsvName ($sources.Count + 1) $calendar.name
     }
     $sources.Add($source)
-    $firstRecord = $records.Count
+    $calendarRecords = [Collections.Generic.List[object]]::new()
     $firstError = $errors.Count
     Write-Host "Reading calendar $($calendar.path)"
     try {
-        Read-AppointmentRecords $calendar $range $includeDetails $records $errors
+        Read-AppointmentRecords $calendar $range $includeDetails $calendarRecords $errors
         $source.status = 'Complete'
         if ($errors.Count -gt $firstError) { $source.status = 'Partial' }
     }
     catch {
         Add-ExportError $errors $calendar.path 'Retrieve appointments' $_.Exception.Message
-        if ($records.Count -gt $firstRecord) { $source.status = 'Partial' }
+        if ($calendarRecords.Count -gt 0) { $source.status = 'Partial' }
     }
-    $source.recordCount = $records.Count - $firstRecord
+    $source.recordCount = $calendarRecords.Count
+    $records.AddRange($calendarRecords)
+    $calendarCsvs[$source.csvFile] = $calendarRecords
     Write-Host "$($calendar.name) - $($source.recordCount) record(s), $($source.status)"
 }
 
@@ -449,9 +584,10 @@ $sourceSummary = [ordered]@{
     type = 'Calendars'
     subjectAndLocationIncluded = $includeDetails
     freeBusySlotMinutes = $null
+    selectedGroups = $selectedGroups.ToArray()
     calendars = $sources.ToArray()
 }
 $columns = @('calendarName', 'calendarPath', 'calendarEntryId', 'storeId', 'colleagueAddress', 'sourceType',
     'start', 'end', 'allDay', 'busyStatus')
 if ($includeDetails) { $columns += @('subject', 'location') }
-Write-Export -Kind 'calendars' -Directory $directory -Source $sourceSummary -Bounds $range.Metadata -Records $records -Errors $errors -Columns $columns
+Write-Export -Kind 'calendars' -Directory $directory -Source $sourceSummary -Bounds $range.Metadata -Records $records -Errors $errors -Columns $columns -CalendarCsvs $calendarCsvs
